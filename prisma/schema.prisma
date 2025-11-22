@@ -1,0 +1,426 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum Role {
+  STUDENT
+  TEACHER
+  ADMINISTRATOR
+}
+
+enum AttendanceStatus {
+  PRESENT      // Presente
+  ABSENT       // Ausente
+  LATE         // Retardo
+  JUSTIFIED    // Justificada
+}
+
+enum JustificationStatus {
+  PENDING      // Pendiente de revisión
+  APPROVED     // Aprobada
+  REJECTED     // Rechazada
+}
+
+enum JustificationType {
+  MEDICAL      // Médica
+  PERSONAL     // Personal
+  ACADEMIC     // Académica
+  OTHER        // Otra
+}
+
+enum NotificationType {
+  ABSENCE_ALERT       // Alerta de faltas
+  JUSTIFICATION       // Sobre justificaciones
+  SYSTEM             // Sistema general
+  REPORT             // Reportes
+}
+
+enum NotificationPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+// ============================================
+// USUARIO BASE (Autenticación)
+// ============================================
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  password      String    // Hash bcrypt
+  role          Role
+  isActive      Boolean   @default(true)
+  lastLogin     DateTime?
+
+  // Relaciones polimórficas (un usuario puede ser estudiante, profesor o admin)
+  student       Student?
+  teacher       Teacher?
+  administrator Administrator?
+
+  // Auditoría
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("users")
+}
+
+// ============================================
+// PERFIL DE ESTUDIANTE
+// ============================================
+
+model Student {
+  id                String    @id @default(uuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Información personal
+  enrollmentNumber  String    @unique  // Matrícula (ej: 2020171026)
+  firstName         String
+  lastName          String
+  secondLastName    String?
+  dateOfBirth       DateTime
+  curp              String    @unique  // CURP México
+  phone             String?
+  address           String?
+  emergencyContact  String?
+  emergencyPhone    String?
+
+  // Información académica
+  careerId          String
+  career            Career    @relation(fields: [careerId], references: [id])
+  groupId           String
+  group             Group     @relation(fields: [groupId], references: [id])
+  semester          Int       // Cuatrimestre actual
+
+  // Status académico
+  isAtRisk          Boolean   @default(false)  // Si está en riesgo por faltas
+
+  // Relaciones
+  attendances       Attendance[]
+  justifications    Justification[]
+  notifications     Notification[]
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("students")
+  @@index([enrollmentNumber])
+  @@index([groupId])
+  @@index([careerId])
+}
+
+// ============================================
+// PERFIL DE PROFESOR
+// ============================================
+
+model Teacher {
+  id                String    @id @default(uuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Información personal
+  employeeNumber    String    @unique  // Número de empleado
+  firstName         String
+  lastName          String
+  secondLastName    String?
+  phone             String?
+  department        String?   // Departamento académico
+
+  // Relaciones
+  subjects          TeacherSubject[]  // Materias que imparte
+  attendances       Attendance[]      // Asistencias que ha registrado
+  schedules         Schedule[]
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("teachers")
+  @@index([employeeNumber])
+}
+
+// ============================================
+// PERFIL DE ADMINISTRADOR
+// ============================================
+
+model Administrator {
+  id                String    @id @default(uuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  firstName         String
+  lastName          String
+  secondLastName    String?
+  phone             String?
+  department        String?   // Ej: "Coordinación Académica"
+  position          String?   // Cargo
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("administrators")
+}
+
+// ============================================
+// CARRERA (Ingeniería, TSU, etc.)
+// ============================================
+
+model Career {
+  id                String    @id @default(uuid())
+  name              String    @unique  // Ej: "Ingeniería en Desarrollo y Gestión de Software"
+  code              String    @unique  // Ej: "IDGS"
+  description       String?
+  duration          Int       // Cuatrimestres totales
+  isActive          Boolean   @default(true)
+
+  groups            Group[]
+  students          Student[]
+  subjects          Subject[]
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("careers")
+}
+
+// ============================================
+// GRUPO (Salones)
+// ============================================
+
+model Group {
+  id                String    @id @default(uuid())
+  name              String    // Ej: "IDGS09"
+  careerId          String
+  career            Career    @relation(fields: [careerId], references: [id])
+  semester          Int       // Cuatrimestre del grupo
+  academicPeriod    String    // Ej: "Sep-Dic 2025"
+  maxStudents       Int       @default(50)
+  isActive          Boolean   @default(true)
+
+  students          Student[]
+  subjectGroups     SubjectGroup[]
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([name, academicPeriod])
+  @@map("groups")
+}
+
+// ============================================
+// MATERIA
+// ============================================
+
+model Subject {
+  id                String    @id @default(uuid())
+  name              String    // Ej: "Gestión de Procesos de Software"
+  code              String    @unique  // Ej: "GPS-101"
+  careerId          String
+  career            Career    @relation(fields: [careerId], references: [id])
+  semester          Int       // En qué cuatrimestre se imparte
+  credits           Int       // Créditos académicos
+  totalHours        Int       // Horas totales del curso
+  isActive          Boolean   @default(true)
+
+  teachers          TeacherSubject[]
+  subjectGroups     SubjectGroup[]
+  attendances       Attendance[]
+  schedules         Schedule[]
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("subjects")
+}
+
+// ============================================
+// RELACIÓN PROFESOR-MATERIA (Many-to-Many)
+// ============================================
+
+model TeacherSubject {
+  id                String    @id @default(uuid())
+  teacherId         String
+  teacher           Teacher   @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subjectId         String
+  subject           Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  academicPeriod    String    // Ej: "Sep-Dic 2025"
+
+  createdAt         DateTime  @default(now())
+
+  @@unique([teacherId, subjectId, academicPeriod])
+  @@map("teacher_subjects")
+}
+
+// ============================================
+// RELACIÓN MATERIA-GRUPO (Many-to-Many)
+// ============================================
+
+model SubjectGroup {
+  id                String    @id @default(uuid())
+  subjectId         String
+  subject           Subject   @relation(fields: [subjectId], references: [id])
+  groupId           String
+  group             Group     @relation(fields: [groupId], references: [id])
+  academicPeriod    String
+  totalSessions     Int       @default(100)  // Total de clases en el cuatrimestre
+
+  createdAt         DateTime  @default(now())
+
+  @@unique([subjectId, groupId, academicPeriod])
+  @@map("subject_groups")
+}
+
+// ============================================
+// HORARIO DE CLASES
+// ============================================
+
+model Schedule {
+  id                String    @id @default(uuid())
+  subjectId         String
+  subject           Subject   @relation(fields: [subjectId], references: [id])
+  teacherId         String
+  teacher           Teacher   @relation(fields: [teacherId], references: [id])
+
+  dayOfWeek         Int       // 1=Lunes, 7=Domingo
+  startTime         String    // Ej: "10:00"
+  endTime           String    // Ej: "12:00"
+  classroom         String?   // Ej: "A-201"
+  academicPeriod    String
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("schedules")
+  @@index([teacherId])
+  @@index([subjectId])
+}
+
+// ============================================
+// ASISTENCIA (Tabla principal del negocio)
+// ============================================
+
+model Attendance {
+  id                String            @id @default(uuid())
+
+  // Relaciones
+  studentId         String
+  student           Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId         String
+  subject           Subject           @relation(fields: [subjectId], references: [id])
+  teacherId         String            // Quien registra la asistencia
+  teacher           Teacher           @relation(fields: [teacherId], references: [id])
+
+  // Datos de la asistencia
+  date              DateTime          // Fecha de la clase
+  status            AttendanceStatus
+  notes             String?           // Observaciones del profesor
+
+  // Justificación (si aplica)
+  justification     Justification?
+
+  // Metadata
+  recordedAt        DateTime          @default(now())  // Cuándo se registró
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([studentId, subjectId, date])  // Un alumno no puede tener 2 registros el mismo día
+  @@map("attendances")
+  @@index([studentId])
+  @@index([subjectId])
+  @@index([date])
+  @@index([status])
+}
+
+// ============================================
+// JUSTIFICACIÓN DE FALTAS
+// ============================================
+
+model Justification {
+  id                String                @id @default(uuid())
+
+  // Relaciones
+  attendanceId      String                @unique
+  attendance        Attendance            @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  studentId         String
+  student           Student               @relation(fields: [studentId], references: [id])
+
+  // Datos de la justificación
+  type              JustificationType
+  reason            String                // Motivo explicado por el alumno
+  documentUrl       String?               // URL del documento (S3, Cloudinary, etc.)
+  status            JustificationStatus   @default(PENDING)
+
+  // Respuesta del profesor
+  reviewedBy        String?               // ID del profesor que revisó
+  reviewNotes       String?               // Comentarios del profesor
+  reviewedAt        DateTime?
+
+  // Metadata
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  @@map("justifications")
+  @@index([studentId])
+  @@index([status])
+}
+
+// ============================================
+// NOTIFICACIONES
+// ============================================
+
+model Notification {
+  id                String                @id @default(uuid())
+
+  // Destinatario
+  studentId         String?
+  student           Student?              @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  // Contenido
+  type              NotificationType
+  priority          NotificationPriority  @default(MEDIUM)
+  title             String
+  message           String
+  actionUrl         String?               // Link a donde debe ir (ej: /attendance/123)
+
+  // Estado
+  isRead            Boolean               @default(false)
+  readAt            DateTime?
+
+  // Metadata
+  createdAt         DateTime              @default(now())
+
+  @@map("notifications")
+  @@index([studentId, isRead])
+  @@index([createdAt])
+}
+
+// ============================================
+// LOGS DE AUDITORÍA
+// ============================================
+
+model AuditLog {
+  id                String    @id @default(uuid())
+
+  userId            String?   // Quien realizó la acción
+  action            String    // Ej: "CREATE_STUDENT", "UPDATE_ATTENDANCE"
+  entity            String    // Ej: "Student", "Attendance"
+  entityId          String?   // ID del registro afectado
+  changes           Json?     // Cambios realizados (antes/después)
+  ipAddress         String?
+  userAgent         String?
+
+  createdAt         DateTime  @default(now())
+
+  @@map("audit_logs")
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
